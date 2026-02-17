@@ -164,6 +164,138 @@ print(f"\nSector Average Score: {mean_val:.2f}")
 
 #%%
 # Question 3
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.dates import DateFormatter
 
+df = pd.read_excel("ie_data.xls", sheet_name="Data", skiprows=7)
+print(df.head())
+
+def find_col(df, keywords):
+    cols = list(df.columns)
+    lk = [c.lower() for c in cols]
+    for k in keywords:
+        for i, c in enumerate(lk):
+            if k in c:
+                return cols[i]
+    return None
+
+# Parse Shiller date format YYYY.MM into proper datetime index
+date_col = df.columns[0]
+df[date_col] = df[date_col].astype(str).str.strip()
+# split on '.', handle cases without month
+parts = df[date_col].str.split(".", expand=True)
+years = parts[0]
+months = parts[1].fillna("01").str.zfill(2)
+df.index = pd.to_datetime(years + "-" + months + "-01", errors="coerce")
+df = df[~df.index.isna()].sort_index()
+
+# locate columns (robust heuristics)
+price_col = find_col(df, ["price", "sp", "s&p", "s&p composite"])
+earn_col = find_col(df, ["earn", "realearn", "real earnings", "earnings"])
+cape_col  = find_col(df, ["cape", "pe10", "p/e10"])
+
+if price_col is None or earn_col is None:
+    raise RuntimeError("Could not locate price or earnings columns in the Shiller DataFrame. Columns found: " + ", ".join(df.columns))
+
+# coerce numeric, handle '.' markers
+price = pd.to_numeric(df[price_col].replace('.', pd.NA), errors="coerce").astype(float)
+earn  = pd.to_numeric(df[earn_col].replace('.', pd.NA), errors="coerce").astype(float)
+
+# trailing P/E (price / earnings)
+trailing_pe = price / earn.replace({0: pd.NA})
+
+# CAPE: use column if present else compute price / 10yr avg earnings
+if cape_col is not None:
+    cape = pd.to_numeric(df[cape_col].replace('.', pd.NA), errors="coerce").astype(float)
+else:
+    avg_10yr = earn.rolling(window=120, min_periods=60).mean()
+    cape = price / avg_10yr.replace({0: pd.NA})
+
+# assemble result DF
+res = pd.DataFrame({
+    "price": price,
+    "earnings": earn,
+    "trailing_pe": trailing_pe,
+    "cape": cape
+}).dropna(subset=["trailing_pe", "cape"], how="all")
+
+# compute 120-month (10-year) moving averages and z-scores
+MA = 120
+res["pe_ma"] = res["trailing_pe"].rolling(window=MA, min_periods=24).mean()
+res["cape_ma"] = res["cape"].rolling(window=MA, min_periods=24).mean()
+res["pe_z"] = (res["trailing_pe"] - res["trailing_pe"].mean()) / res["trailing_pe"].std()
+res["cape_z"] = (res["cape"] - res["cape"].mean()) / res["cape"].std()
+
+# identify sustained periods (>= 36 months)
+def identify_periods(series, long_mean, min_months=36):
+    s = series.dropna()
+    state = (s > long_mean).astype(int) - (s < long_mean).astype(int)  # 1 over, -1 under, 0 near
+    periods = []
+    cur = None; start = None; prev = None
+    for idx, st in state.items():
+        if st != cur:
+            if cur is not None:
+                periods.append((cur, start, prev))
+            cur = st; start = idx
+        prev = idx
+    if cur is not None:
+        periods.append((cur, start, prev))
+    # filter by min duration
+    out = []
+    for st, sidx, eidx in periods:
+        if (eidx - sidx).days >= 30 * min_months:
+            out.append(("Overvalued" if st==1 else "Undervalued" if st==-1 else "Near", sidx.date(), eidx.date()))
+    return out
+
+pe_mean = res["trailing_pe"].mean()
+cape_mean = res["cape"].mean()
+pe_periods = identify_periods(res["trailing_pe"], pe_mean)
+cape_periods = identify_periods(res["cape"], cape_mean)
+
+# save results
+res.to_csv("shiller_pe_cape_series.csv")
+with open("shiller_pe_cape_periods.txt", "w") as f:
+    f.write(f"Latest date: {res.index[-1].date()}\n")
+    f.write(f"Trailing P/E latest: {res['trailing_pe'].iloc[-1]:.2f}, mean {pe_mean:.2f}, z {res['pe_z'].iloc[-1]:.2f}\n")
+    f.write(f"CAPE latest: {res['cape'].iloc[-1]:.2f}, mean {cape_mean:.2f}, z {res['cape_z'].iloc[-1]:.2f}\n\n")
+    f.write("Sustained Trailing P/E periods (>=36 months):\n")
+    if pe_periods:
+        for p in pe_periods: f.write(f"- {p[0]}: {p[1]} -> {p[2]}\n")
+    else:
+        f.write("None\n")
+    f.write("\nSustained CAPE periods (>=36 months):\n")
+    if cape_periods:
+        for p in cape_periods: f.write(f"- {p[0]}: {p[1]} -> {p[2]}\n")
+    else:
+        f.write("None\n")
+
+# print summary and verdicts
+print("Latest date:", res.index[-1].date())
+print(f"Trailing P/E: {res['trailing_pe'].iloc[-1]:.2f} (mean {pe_mean:.2f}, z {res['pe_z'].iloc[-1]:.2f})")
+print(f"CAPE: {res['cape'].iloc[-1]:.2f} (mean {cape_mean:.2f}, z {res['cape_z'].iloc[-1]:.2f})")
+def status_from_z(z, ratio):
+    if z > 0.5: return "Overvalued" if ratio in ("cape","pe") else "Undervalued"
+    if z < -0.5: return "Undervalued" if ratio in ("cape","pe") else "Overvalued"
+    return "Near average"
+print("Trailing P/E status:", status_from_z(res['pe_z'].iloc[-1], "pe"))
+print("CAPE status:", status_from_z(res['cape_z'].iloc[-1], "cape"))
+
+# plot both series vs MA
+fig, axes = plt.subplots(2,1, figsize=(12,8), sharex=True)
+axes[0].plot(res.index, res["trailing_pe"], label="Trailing P/E", color="tab:blue")
+axes[0].plot(res.index, res["pe_ma"], label=f"{MA}-month MA", color="tab:orange")
+axes[0].axhline(pe_mean, color="gray", linestyle="--", label="Long-term mean")
+axes[0].set_title("S&P500 Trailing P/E vs 10-year MA")
+axes[0].legend(); axes[0].grid(True)
+axes[1].plot(res.index, res["cape"], label="Shiller CAPE", color="tab:green")
+axes[1].plot(res.index, res["cape_ma"], label=f"{MA}-month MA", color="tab:red")
+axes[1].axhline(cape_mean, color="gray", linestyle="--", label="Long-term mean")
+axes[1].set_title("Shiller CAPE vs 10-year MA")
+axes[1].legend(); axes[1].grid(True)
+axes[-1].xaxis.set_major_formatter(DateFormatter("%Y"))
+plt.tight_layout()
+plt.savefig("shiller_pe_cape_plot.png", dpi=150)
+plt.show()
 #%%
 # Question 4
