@@ -131,6 +131,37 @@ print(f"Quality metric for NVO: {combine_metrics(selected_tickers['NVO'], (roc_8
 #%%
 # Question 2
 
+sectors = {
+    'Technology': 'XLK', 'Health Care': 'XLV', 'Financials': 'XLF',
+    'Real Estate': 'XLRE', 'Energy': 'XLE', 'Materials': 'XLB',
+    'Cons. Discretionary': 'XLY', 'Industrials': 'XLI', 'Utilities': 'XLU',
+    'Cons. Staples': 'XLP', 'Communication': 'XLC'
+}
+
+data = []
+for name, ticker in sectors.items():
+    info = yf.Ticker(ticker).info
+    metrics = {
+        'Sector': name,
+        'EV/EBITDA': info.get('enterpriseToEbitda'),
+        'EV/Revenue': info.get('enterpriseToRevenue'),
+        'Trailing P/E': info.get('trailingPE'),
+        'Forward P/E': info.get('forwardPE'),
+        'PEG Ratio': info.get('pegRatio'),
+        'Price/Sales': info.get('priceToSalesTrailing12Months'),
+        'Price/Book': info.get('priceToBook')
+    }
+    data.append(metrics)
+
+df = pd.DataFrame(data).set_index('Sector')
+df['Total_Valuation_Score'] = df.sum(axis=1)
+
+print("\n--GICS Sector Relative Valuation")
+print(df['Total_Valuation_Score'].sort_values())
+
+mean_val = df['Total_Valuation_Score'].mean()
+print(f"\nSector Average Score: {mean_val:.2f}")
+
 #%%
 # Question 3
 
