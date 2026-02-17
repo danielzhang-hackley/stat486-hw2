@@ -6,4 +6,4 @@ scipy
 statsmodels
 tqdm
 yfinance
-matplotlib.pyplot
+matplotlib
