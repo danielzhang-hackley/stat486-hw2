@@ -298,4 +298,35 @@ plt.tight_layout()
 plt.savefig("shiller_pe_cape_plot.png", dpi=150)
 plt.show()
 #%%
-# Question 4
+# Question 4 
+
+# Will be using the VOO P/E and the VIX to measure both valuation and volatility.
+# Current Volatility and Valuation 
+vix = yf.Ticker("^VIX")
+current_vol = vix.history(period="1d")['Close'].iloc[-1]
+print(current_vol)
+
+voo = yf.Ticker("VOO")
+info = voo.info
+
+pe_ratio = info.get('forwardPE') or info.get('priceToEarnings') or info.get('trailingPE') 
+print(pe_ratio)
+
+
+# Historic Averages
+#Historical average derived from Yahoo finance website as package couldn't scrape it
+
+historic_pe_avg = 15.5
+
+sdto = info.get('trailingPE') 
+
+vix_total_hist = vix.history(period="max")
+historic_vix_avg = vix_total_hist['Close'].mean()
+
+print(historic_vix_avg)
+
+# As the current VIX and PE ratios are significantly higher than the long running averages
+# We can conclude that we are in a high bolatiltiy- high valuation regime.
+# Our value strategy should be more bearish as as the valuations are already high and with high volatility it could easily lead to crashes.
+# Our strategy could try an capture companeis we believe are overvalued compared to the market and therefore will see
+# a larger correction when the market corrects in the future. 
